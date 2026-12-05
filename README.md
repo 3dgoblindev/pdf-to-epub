@@ -139,4 +139,4 @@ This tool depends on [PyMuPDF](https://pymupdf.readthedocs.io/), which is dual-l
 If you distribute a build that bundles it (like the `.exe`), the AGPL applies to the combined work; keep that in mind
 when choosing a license for your fork. Tesseract is Apache-2.0.
 
-Only convert PDFs you have the right to convert.
+Now go out there and get some free books!
