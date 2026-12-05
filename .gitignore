@@ -1,0 +1,37 @@
+# --- Python ---
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+env/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# --- PyInstaller (build.bat generates all of this) ---
+build/
+dist/
+*.spec
+
+# --- Your books (never commit these) ---
+*.pdf
+*.epub
+*.mobi
+*.azw3
+*.kepub
+
+# --- Portable Tesseract copy, if you drop one next to the exe ---
+Tesseract-OCR/
+tesseract/
+
+# --- Editors / OS ---
+.vscode/
+.idea/
+*.swp
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# --- Secrets, just in case ---
+.env
