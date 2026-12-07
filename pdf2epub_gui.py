@@ -25,9 +25,9 @@ import pdf2epub
 STR = {
  "es": {
   "title": "PDF a EPUB", "menu_lang": "Idioma / Language",
-  "files": " Archivos PDF ", "add_pdf": "Añadir PDF...", "add_folder": "Añadir carpeta...", "remove": "Quitar", "clear": "Vaciar",
-  "hint_dnd": "Arrastra aquí PDFs o carpetas.", "hint_nodnd": "(Arrastrar y soltar no disponible: falta tkinterdnd2)",
-  "book": " Libro (vacío = automático; solo con un PDF) ", "book_title": "Título:", "book_author": "Autor:",
+  "files": " Archivos PDF o EPUB ", "add_pdf": "Añadir PDF...", "add_folder": "Añadir carpeta...", "remove": "Quitar", "clear": "Vaciar",
+  "hint_dnd": "Arrastra aquí PDFs, EPUBs o carpetas. Los EPUB se convierten a MOBI.", "hint_nodnd": "(Arrastrar y soltar no disponible: falta tkinterdnd2)",
+  "book": " Libro (vacío = automático; solo con un archivo) ", "book_title": "Título:", "book_author": "Autor:",
   "cover": " Portada ", "cover_page": "Usar la página", "cover_of": "del PDF", "cover_img": "Imagen:", "browse": "Examinar...", "cover_none": "Sin portada",
   "ocr": " OCR (para PDFs escaneados) ", "ocr_mode": "Modo:",
   "ocr_auto": "Automático (solo páginas sin texto)", "ocr_off": "Desactivado", "ocr_force": "Forzar en todas las páginas",
@@ -38,22 +38,23 @@ STR = {
   "opt_imgpages": "Páginas escaneadas con ilustraciones/color: guardarlas como imagen",
   "opt_keephead": "Conservar cabeceras y pies de página", "opt_ignoretoc": "Ignorar el índice del PDF (usar títulos detectados)",
   "opt_skip": "Omitir páginas (ej. 1-2,5):", "opt_split": "Dividir en partes de", "opt_split2": "MB (para enviar por correo a Kindle)",
-  "save": " Guardar EPUB ", "save_same": "Junto al PDF", "save_dir": "En la carpeta:",
+  "save": " Guardar ", "save_same": "Junto al original", "save_dir": "En la carpeta:",
+  "format": "Formato:", "fmt_epub": "EPUB", "fmt_mobi": "MOBI (Kindle por USB)", "fmt_both": "Los dos",
   "convert": "Convertir", "open_folder": "Abrir carpeta", "quit": "Salir", "ready": "Listo.",
-  "n_files": "{n} PDF en la lista.", "pick_pdfs": "Elegir PDFs", "pick_folder": "Elegir carpeta con PDFs",
+  "n_files": "{n} archivo(s) en la lista.", "pick_pdfs": "Elegir PDFs o EPUBs", "pick_folder": "Elegir carpeta con PDFs",
   "pick_cover": "Imagen de portada", "images": "Imágenes", "all": "Todos", "pick_out": "Carpeta de salida",
-  "need_file": "Añade al menos un PDF (también puedes arrastrarlo a la ventana).",
+  "need_file": "Añade al menos un PDF o EPUB (también puedes arrastrarlo a la ventana).",
   "bad_cover": "Elige una imagen de portada válida o cambia la opción de portada.",
-  "overwrite": "Estos EPUB ya existen y se sobrescribirán:\n\n{names}\n\n¿Continuar?",
+  "overwrite": "Estos archivos ya existen y se sobrescribirán:\n\n{names}\n\n¿Continuar?",
   "converting": "Convirtiendo {n}/{m}: {name}", "finished": "Terminado: {ok} correcto(s), {fail} con error.",
   "some_failed": "{fail} archivo(s) fallaron. Mira el registro.", "all_done": "Conversión terminada.",
   "err_code": "Error (código {c})", "quit_busy": "Hay una conversión en curso. ¿Salir igualmente?",
  },
  "en": {
   "title": "PDF to EPUB", "menu_lang": "Idioma / Language",
-  "files": " PDF files ", "add_pdf": "Add PDF...", "add_folder": "Add folder...", "remove": "Remove", "clear": "Clear",
-  "hint_dnd": "Drag PDFs or folders here.", "hint_nodnd": "(Drag and drop unavailable: tkinterdnd2 is missing)",
-  "book": " Book (empty = automatic; single PDF only) ", "book_title": "Title:", "book_author": "Author:",
+  "files": " PDF or EPUB files ", "add_pdf": "Add PDF...", "add_folder": "Add folder...", "remove": "Remove", "clear": "Clear",
+  "hint_dnd": "Drag PDFs, EPUBs or folders here. EPUBs are converted to MOBI.", "hint_nodnd": "(Drag and drop unavailable: tkinterdnd2 is missing)",
+  "book": " Book (empty = automatic; single file only) ", "book_title": "Title:", "book_author": "Author:",
   "cover": " Cover ", "cover_page": "Use page", "cover_of": "of the PDF", "cover_img": "Image:", "browse": "Browse...", "cover_none": "No cover",
   "ocr": " OCR (for scanned PDFs) ", "ocr_mode": "Mode:",
   "ocr_auto": "Automatic (only pages without text)", "ocr_off": "Off", "ocr_force": "Force on all pages",
@@ -64,13 +65,14 @@ STR = {
   "opt_imgpages": "Scanned pages with pictures/colour: keep them as images",
   "opt_keephead": "Keep running headers and footers", "opt_ignoretoc": "Ignore the PDF outline (use detected headings)",
   "opt_skip": "Skip pages (e.g. 1-2,5):", "opt_split": "Split into parts of", "opt_split2": "MB (to email to Kindle)",
-  "save": " Save EPUB ", "save_same": "Next to the PDF", "save_dir": "In folder:",
+  "save": " Save ", "save_same": "Next to the original", "save_dir": "In folder:",
+  "format": "Format:", "fmt_epub": "EPUB", "fmt_mobi": "MOBI (Kindle over USB)", "fmt_both": "Both",
   "convert": "Convert", "open_folder": "Open folder", "quit": "Quit", "ready": "Ready.",
-  "n_files": "{n} PDF(s) in the list.", "pick_pdfs": "Choose PDFs", "pick_folder": "Choose a folder with PDFs",
+  "n_files": "{n} file(s) in the list.", "pick_pdfs": "Choose PDFs or EPUBs", "pick_folder": "Choose a folder with PDFs",
   "pick_cover": "Cover image", "images": "Images", "all": "All files", "pick_out": "Output folder",
-  "need_file": "Add at least one PDF (you can also drag it onto the window).",
+  "need_file": "Add at least one PDF or EPUB (you can also drag it onto the window).",
   "bad_cover": "Choose a valid cover image or change the cover option.",
-  "overwrite": "These EPUB files already exist and will be overwritten:\n\n{names}\n\nContinue?",
+  "overwrite": "These files already exist and will be overwritten:\n\n{names}\n\nContinue?",
   "converting": "Converting {n}/{m}: {name}", "finished": "Finished: {ok} succeeded, {fail} failed.",
   "some_failed": "{fail} file(s) failed. Check the log.", "all_done": "Conversion finished.",
   "err_code": "Error (code {c})", "quit_busy": "A conversion is running. Quit anyway?",
@@ -103,6 +105,7 @@ class App:
         self.var_split = tk.BooleanVar(value=False)
         self.var_split_mb = tk.StringVar(value="5")
         self.var_out = tk.StringVar(value="same")
+        self.var_format = tk.StringVar(value="epub")
         self.var_outdir = tk.StringVar()
         self.status = tk.StringVar()
         self.log_text = ""
@@ -243,6 +246,11 @@ class App:
             row=1, column=0, sticky="w", padx=6, pady=(2, 6))
         ttk.Entry(lf, textvariable=self.var_outdir).grid(row=1, column=1, sticky="ew", pady=(2, 6))
         ttk.Button(lf, text=T("browse"), command=self.pick_outdir).grid(row=1, column=2, padx=6, pady=(2, 6))
+        f = ttk.Frame(lf)
+        f.grid(row=2, column=0, columnspan=3, sticky="w", padx=6, pady=(0, 6))
+        ttk.Label(f, text=T("format")).pack(side="left")
+        for val in ("epub", "mobi", "both"):
+            ttk.Radiobutton(f, text=T("fmt_" + val), variable=self.var_format, value=val).pack(side="left", padx=(8, 0))
 
         # ---- acciones / progreso / registro
         bar = ttk.Frame(main)
@@ -289,8 +297,11 @@ class App:
             found = []
             if os.path.isdir(p):
                 for dp, _dn, fn in os.walk(p):
-                    found += [os.path.join(dp, f) for f in sorted(fn) if f.lower().endswith(".pdf")]
-            elif p.lower().endswith(".pdf") and os.path.isfile(p):
+                    pdf_stems = {os.path.splitext(f)[0].lower() for f in fn if f.lower().endswith(".pdf")}
+                    # los EPUB de una carpeta solo si no son la conversión de un PDF de al lado
+                    found += [os.path.join(dp, f) for f in sorted(fn) if f.lower().endswith(".pdf") or (
+                        f.lower().endswith(".epub") and os.path.splitext(f)[0].lower() not in pdf_stems)]
+            elif p.lower().endswith((".pdf", ".epub")) and os.path.isfile(p):
                 found = [p]
             for f in found:
                 if f not in self.files:
@@ -308,7 +319,7 @@ class App:
 
     def add_files(self):
         fs = filedialog.askopenfilenames(title=self.t("pick_pdfs"),
-                                         filetypes=[("PDF", "*.pdf"), (self.t("all"), "*.*")])
+                                         filetypes=[("PDF / EPUB", "*.pdf *.epub"), ("PDF", "*.pdf"), ("EPUB", "*.epub"), (self.t("all"), "*.*")])
         self.add_paths(self.root.tk.splitlist(fs))
 
     def add_folder(self):
@@ -382,7 +393,7 @@ class App:
             image_pages="auto" if self.var_imgpages.get() else "off",
             skip_pages=self.var_skip.get().strip(),
             keep_headers=self.var_keephead.get(), ignore_toc=self.var_ignoretoc.get(),
-            chunk_pages=25, split_mb=split_mb)
+            chunk_pages=25, split_mb=split_mb, format=self.var_format.get())
 
     def start(self):
         if self.running:
@@ -398,8 +409,14 @@ class App:
                 return
         single = len(self.files) == 1
         jobs = [self.build_args(f, single) for f in self.files]
-        existing = [j.output or os.path.splitext(j.input)[0] + ".epub" for j in jobs]
-        existing = [e for e in existing if os.path.exists(e)]
+        existing = []
+        for j in jobs:
+            stem = os.path.splitext(j.output or j.input)[0]
+            if j.input.lower().endswith(".epub"):
+                exts = [".mobi"]
+            else:
+                exts = {"epub": [".epub"], "mobi": [".mobi"]}.get(j.format, [".epub", ".mobi"])
+            existing += [stem + e for e in exts if os.path.exists(stem + e)]
         if existing and not messagebox.askyesno(
                 T("title"), T("overwrite", names="\n".join(os.path.basename(e) for e in existing[:8]))):
             return

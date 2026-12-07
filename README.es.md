@@ -36,6 +36,8 @@ Esta herramienta intenta reconstruir el libro como toca.
   de página en vez de convertirse en basura de OCR.
 - **Portada**: tu imagen, una página del PDF, o ninguna.
 - **División en partes** de como máximo N MB (`--split-mb 5`): cada parte es un EPUB completo, con su portada e índice.
+- **MOBI para copiar al Kindle por USB** (`--format mobi` o `both`), sin instalar nada más. También convierte EPUB que ya tengas a MOBI
+  (`python pdf2epub.py libro.epub`). Es el MOBI clásico: negrita, cursiva, títulos, imágenes, portada e índice; el CSS fino se pierde.
 - **Omitir páginas** (`--skip-pages 1-2,5`) y modo por lotes (varios PDFs o carpetas enteras).
 - **Interfaz pequeña de estilo Windows clásico** con arrastrar y soltar, en español e inglés.
 
@@ -75,6 +77,12 @@ python pdf2epub.py escaneado.pdf --ocr-lang eng --cover portada.jpg --skip-pages
 
 # Dividir en partes de máximo 5 MB (p. ej. para enviar por correo al Kindle)
 python pdf2epub.py libro.pdf --split-mb 5
+
+# MOBI para copiar al Kindle por USB (carpeta "documents"); both = EPUB y MOBI
+python pdf2epub.py libro.pdf --format mobi
+
+# Pasar a MOBI un EPUB que ya tienes
+python pdf2epub.py libro.epub
 ```
 
 Truco de PowerShell: las rutas con espacios van entre comillas, p. ej. `python .\pdf2epub.py '.\Mi libro.pdf'`.

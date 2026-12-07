@@ -37,6 +37,9 @@ chopped up and ugly on an e-reader. This tool tries to rebuild the book properly
   instead of being turned into OCR garbage.
 - **Cover**: your own image, a page from the PDF, or none.
 - **Split into parts** of at most N MB (`--split-mb 5`): each part is a complete EPUB with its own cover and table of contents.
+- **MOBI to copy to a Kindle over USB** (`--format mobi` or `both`), nothing else to install. It also converts EPUBs you already
+  have to MOBI (`python pdf2epub.py book.epub`). It is classic MOBI: bold, italics, headings, images, cover and table of contents;
+  fine CSS is lost.
 - **Skip pages** (`--skip-pages 1-2,5`), batch mode (many PDFs / whole folders).
 - **Small classic-Windows-style GUI** with drag & drop, in English and Spanish.
 
@@ -76,6 +79,12 @@ python pdf2epub.py scanned.pdf --ocr-lang eng --cover cover.jpg --skip-pages 1
 
 # Split into parts of max 5 MB (e.g. to email to Kindle)
 python pdf2epub.py book.pdf --split-mb 5
+
+# MOBI to copy to a Kindle over USB ("documents" folder); both = EPUB and MOBI
+python pdf2epub.py book.pdf --format mobi
+
+# Turn an EPUB you already have into MOBI
+python pdf2epub.py book.epub
 ```
 
 PowerShell tip: put paths with spaces in quotes, e.g. `python .\pdf2epub.py '.\My Book.pdf'`.

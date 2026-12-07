@@ -31,13 +31,14 @@ import sys
 import tempfile
 import uuid
 import zipfile
+from xml.etree.ElementTree import ParseError as ET_ParseError
 
 try:
     import pymupdf as fitz
 except ImportError:  # versiones antiguas
     import fitz
 
-VERSION = "1.1"
+VERSION = "1.2"
 
 TERMINAL = tuple('.!?…:"”»')
 BULLETS = "•●▪◦■□◆"
@@ -65,6 +66,9 @@ MSG = {
   "err_tess_run": "Tesseract falló en la página {p}: {msg}",
   "ocr_skip": ("AVISO: no se pudo hacer OCR en {k} página(s) ({msg}).\n"
                "  Como el PDF ya tiene texto, se sigue sin OCR: esas páginas se incluyen tal cual (con sus imágenes)."),
+  "mobi_done": "  MOBI (para copiar al Kindle por USB): {out}  ({mb:.2f} MB)",
+  "epub_in": "Convirtiendo '{name}' de EPUB a MOBI...",
+  "err_epub": "ERROR: no se pudo leer el EPUB ({msg}).",
   "tess_dl": "Descargando el idioma '{lang}' de Tesseract (solo la primera vez)...",
   "err_tess_lang": ("ERROR: Tesseract no tiene instalado el idioma '{lang}' y no se pudo descargar ({msg}).\n"
                     "  Descarga {lang}.traineddata de https://github.com/tesseract-ocr/tessdata\n"
@@ -84,7 +88,7 @@ MSG = {
   "how_toc": "índice del PDF", "how_heads": "cabeceras de página", "how_titles": "títulos detectados",
   "ocr_done": "  OCR aplicado a {n} páginas: revisa el texto, el OCR nunca es perfecto.",
   "desc": "Convierte PDF a EPUB limpio, con OCR opcional y portada.",
-  "h_input": "PDF de entrada", "h_output": "EPUB de salida (por defecto, junto al PDF)",
+  "h_input": "PDF de entrada (o EPUB, para pasarlo a MOBI)", "h_output": "EPUB de salida (por defecto, junto al PDF)",
   "g_meta": "metadatos y portada", "g_ocr": "OCR", "g_struct": "estructura",
   "h_title": "Título (por defecto el de los metadatos del PDF o el nombre del archivo)",
   "h_author": "Autor", "h_lang": "Idioma del libro (es, en, fr...)",
@@ -103,6 +107,7 @@ MSG = {
   "h_ignoretoc": "Ignorar el índice del PDF y usar solo títulos detectados",
   "h_chunk": "Si no hay títulos, trocear cada N páginas",
   "h_uilang": "Idioma de los mensajes (es/en)",
+  "h_format": "Formato de salida: epub, mobi (para copiar al Kindle por USB) o both (los dos). Si la entrada es un .epub, se convierte a .mobi",
  },
  "en": {
   "reading": "Reading '{name}' ({n} pages)...",
@@ -116,6 +121,9 @@ MSG = {
   "err_tess_run": "Tesseract failed on page {p}: {msg}",
   "ocr_skip": ("WARNING: OCR could not be run on {k} page(s) ({msg}).\n"
                "  The PDF already has text, so it continues without OCR: those pages are kept as they are (with their images)."),
+  "mobi_done": "  MOBI (to copy to a Kindle over USB): {out}  ({mb:.2f} MB)",
+  "epub_in": "Converting '{name}' from EPUB to MOBI...",
+  "err_epub": "ERROR: could not read the EPUB ({msg}).",
   "tess_dl": "Downloading Tesseract language '{lang}' (first time only)...",
   "err_tess_lang": ("ERROR: Tesseract language '{lang}' is not installed and could not be downloaded ({msg}).\n"
                     "  Download {lang}.traineddata from https://github.com/tesseract-ocr/tessdata\n"
@@ -135,7 +143,7 @@ MSG = {
   "how_toc": "PDF outline", "how_heads": "running heads", "how_titles": "detected headings",
   "ocr_done": "  OCR applied to {n} pages: please proofread, OCR is never perfect.",
   "desc": "Convert PDF to a clean EPUB, with optional OCR and cover.",
-  "h_input": "Input PDF", "h_output": "Output EPUB (default: next to the PDF)",
+  "h_input": "Input PDF (or EPUB, to turn it into MOBI)", "h_output": "Output EPUB (default: next to the PDF)",
   "g_meta": "metadata and cover", "g_ocr": "OCR", "g_struct": "structure",
   "h_title": "Title (default: PDF metadata or file name)",
   "h_author": "Author", "h_lang": "Book language (es, en, fr...)",
@@ -154,6 +162,7 @@ MSG = {
   "h_ignoretoc": "Ignore the PDF outline and use detected headings only",
   "h_chunk": "If there are no headings, split every N pages",
   "h_uilang": "Message language (es/en)",
+  "h_format": "Output format: epub, mobi (to copy to a Kindle over USB) or both. If the input is an .epub, it is converted to .mobi",
  },
 }
 
@@ -1450,7 +1459,22 @@ def parse_pages(spec, n):
     return out
 
 
+def epub_input_to_mobi(args):
+    import epub2mobi
+    log(t("epub_in", name=os.path.basename(args.input)))
+    out = os.path.splitext(args.output or args.input)[0] + ".mobi"
+    try:
+        epub2mobi.epub_to_mobi(args.input, out, title=args.title, author=args.author)
+    except (zipfile.BadZipFile, KeyError, StopIteration, ET_ParseError) as e:
+        sys.exit(t("err_epub", msg=f"{type(e).__name__}: {e}"[:200]))
+    log(t("mobi_done", out=out, mb=os.path.getsize(out) / 1048576))
+    return out
+
+
 def convert(args):
+    if args.input.lower().endswith(".epub"):
+        return epub_input_to_mobi(args)
+    fmt = getattr(args, "format", None) or "epub"
     doc = fitz.open(args.input)
     if doc.needs_pass:
         sys.exit(t("err_pass"))
@@ -1540,6 +1564,16 @@ def convert(args):
     else:
         write_epub(out, meta, chapters, image_files, cover, lang)
         outs, sizes = [out], [os.path.getsize(out)]
+    mobis = []
+    if fmt in ("mobi", "both"):
+        import epub2mobi
+        for pth in outs:
+            mobis.append(epub2mobi.epub_to_mobi(pth, os.path.splitext(pth)[0] + ".mobi"))
+        if fmt == "mobi":       # solo MOBI: el EPUB era un paso intermedio
+            for pth in outs:
+                os.remove(pth)
+            outs, sizes, mobis = mobis, [os.path.getsize(m) for m in mobis], []
+            out = outs[0]
 
     words = sum(len(plain(e["runs"]).split()) for e in elements if e["t"] in ("p", "li", "nota"))
     if len(outs) > 1:
@@ -1551,6 +1585,8 @@ def convert(args):
     log(t("title_line", title=title) + (t("author_part", author=author) if author else ""))
     log(t("chap_line", n=len(chapters), how=t("how_toc" if used_toc else "how_heads" if inferred else "how_titles"),
           words=words, imgs=len(image_files), removed=removed))
+    for m in mobis:
+        log(t("mobi_done", out=m, mb=os.path.getsize(m) / 1048576))
     if ocr_pages:
         log(t("ocr_done", n=len(ocr_pages)))
     return out
@@ -1566,6 +1602,7 @@ def main():
     ap.add_argument("input", help=t("h_input"))
     ap.add_argument("-o", "--output", help=t("h_output"))
     ap.add_argument("--ui-lang", choices=["es", "en"], help=t("h_uilang"))
+    ap.add_argument("--format", choices=["epub", "mobi", "both"], default="epub", help=t("h_format"))
     g = ap.add_argument_group(t("g_meta"))
     g.add_argument("--title", help=t("h_title"))
     g.add_argument("--author", help=t("h_author"))
