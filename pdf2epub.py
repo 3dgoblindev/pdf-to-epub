@@ -37,7 +37,7 @@ try:
 except ImportError:  # versiones antiguas
     import fitz
 
-VERSION = "1.0"
+VERSION = "1.1"
 
 TERMINAL = tuple('.!?…:"”»')
 BULLETS = "•●▪◦■□◆"
@@ -63,6 +63,13 @@ MSG = {
                "  macOS:   brew install tesseract tesseract-lang\n"
                "  Linux:   sudo apt install tesseract-ocr tesseract-ocr-spa"),
   "err_tess_run": "Tesseract falló en la página {p}: {msg}",
+  "ocr_skip": ("AVISO: no se pudo hacer OCR en {k} página(s) ({msg}).\n"
+               "  Como el PDF ya tiene texto, se sigue sin OCR: esas páginas se incluyen tal cual (con sus imágenes)."),
+  "tess_dl": "Descargando el idioma '{lang}' de Tesseract (solo la primera vez)...",
+  "err_tess_lang": ("ERROR: Tesseract no tiene instalado el idioma '{lang}' y no se pudo descargar ({msg}).\n"
+                    "  Descarga {lang}.traineddata de https://github.com/tesseract-ocr/tessdata\n"
+                    "  y cópialo en: {dir}\n"
+                    "  (o vuelve a ejecutar el instalador de Tesseract marcando ese idioma)."),
   "err_skip": "ERROR: --skip-pages no válido: {spec}",
   "err_pass": "ERROR: el PDF está protegido con contraseña.",
   "err_coverpage": "ERROR: --cover-page fuera de rango (1-{n})",
@@ -107,6 +114,13 @@ MSG = {
                "  macOS:   brew install tesseract tesseract-lang\n"
                "  Linux:   sudo apt install tesseract-ocr tesseract-ocr-eng"),
   "err_tess_run": "Tesseract failed on page {p}: {msg}",
+  "ocr_skip": ("WARNING: OCR could not be run on {k} page(s) ({msg}).\n"
+               "  The PDF already has text, so it continues without OCR: those pages are kept as they are (with their images)."),
+  "tess_dl": "Downloading Tesseract language '{lang}' (first time only)...",
+  "err_tess_lang": ("ERROR: Tesseract language '{lang}' is not installed and could not be downloaded ({msg}).\n"
+                    "  Download {lang}.traineddata from https://github.com/tesseract-ocr/tessdata\n"
+                    "  and copy it to: {dir}\n"
+                    "  (or re-run the Tesseract installer and tick that language)."),
   "err_skip": "ERROR: invalid --skip-pages value: {spec}",
   "err_pass": "ERROR: the PDF is password-protected.",
   "err_coverpage": "ERROR: --cover-page out of range (1-{n})",
@@ -284,12 +298,100 @@ def tesseract_available():
     return find_tesseract() is not None
 
 
+TESSDATA = None   # carpeta tessdata que se pasa a Tesseract (--tessdata-dir)
+TESSDATA_URL = "https://github.com/tesseract-ocr/tessdata/raw/main/{lang}.traineddata"
+
+
+class OcrUnavailable(Exception):
+    """Tesseract o el idioma pedido no están disponibles."""
+
+
+def system_tessdata():
+    """Carpeta tessdata de la instalación de Tesseract (o TESSDATA_PREFIX)."""
+    find_tesseract()
+    td = os.environ.get("TESSDATA_PREFIX")
+    if td and os.path.isdir(td):
+        return td
+    return None
+
+
+def user_tessdata():
+    """Carpeta propia (sin permisos de administrador) para idiomas descargados."""
+    if os.name == "nt":
+        base = os.environ.get("LOCALAPPDATA") or os.path.expanduser("~")
+    else:
+        base = os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share")
+    return os.path.join(base, "pdf2epub", "tessdata")
+
+
+def installed_langs(td):
+    if not td or not os.path.isdir(td):
+        return set()
+    return {f[:-len(".traineddata")] for f in os.listdir(td) if f.endswith(".traineddata")}
+
+
+def _download_lang(lang, dest_dir):
+    import urllib.request
+    os.makedirs(dest_dir, exist_ok=True)
+    dest = os.path.join(dest_dir, lang + ".traineddata")
+    tmp = dest + ".part"
+    req = urllib.request.Request(TESSDATA_URL.format(lang=lang), headers={"User-Agent": "pdf2epub"})
+    with urllib.request.urlopen(req, timeout=60) as r, open(tmp, "wb") as f:
+        shutil.copyfileobj(r, f)
+    if os.path.getsize(tmp) < 100_000:   # una página de error, no un modelo
+        os.remove(tmp)
+        raise RuntimeError("descarga no válida")
+    os.replace(tmp, dest)
+
+
+def prepare_tessdata(lang_spec):
+    """Comprueba que estén los idiomas pedidos (ej. 'spa+eng'). Si falta alguno,
+    lo descarga a una carpeta del usuario y usa esa carpeta para Tesseract.
+    Sale con un mensaje claro si no lo consigue."""
+    global TESSDATA
+    langs = [x for x in re.split(r"[+,\s]+", lang_spec or "") if x]
+    for x in langs:
+        if not re.fullmatch(r"[A-Za-z0-9_]+", x):
+            raise OcrUnavailable(t("err_tess_lang", lang=x, msg="nombre no válido", dir=user_tessdata()))
+    sys_td = system_tessdata()
+    have = installed_langs(sys_td)
+    if all(x in have for x in langs):
+        TESSDATA = sys_td
+        return
+    # Falta algo: preparar la carpeta del usuario (con configs/ para la salida 'tsv').
+    usr = user_tessdata()
+    os.makedirs(usr, exist_ok=True)
+    if sys_td:
+        for sub in ("configs", "tessconfigs"):
+            src, dst = os.path.join(sys_td, sub), os.path.join(usr, sub)
+            if os.path.isdir(src) and not os.path.isdir(dst):
+                shutil.copytree(src, dst)
+    if not os.path.isfile(os.path.join(usr, "configs", "tsv")):
+        os.makedirs(os.path.join(usr, "configs"), exist_ok=True)
+        with open(os.path.join(usr, "configs", "tsv"), "w") as f:
+            f.write("tessedit_create_tsv 1\n")
+    for x in langs:
+        dst = os.path.join(usr, x + ".traineddata")
+        if os.path.isfile(dst):
+            continue
+        if x in have:
+            shutil.copy2(os.path.join(sys_td, x + ".traineddata"), dst)
+            continue
+        log(t("tess_dl", lang=x))
+        try:
+            _download_lang(x, usr)
+        except Exception as e:
+            raise OcrUnavailable(t("err_tess_lang", lang=x, msg=str(e)[:120], dir=usr))
+    TESSDATA = usr
+
+
 def _ocr_worker(png, lang, dpi, psm, pw, ph, pno):
     env = dict(os.environ, OMP_THREAD_LIMIT="1")
     try:
         r = subprocess.run(
-            [find_tesseract() or "tesseract", png, "stdout", "-l", lang, "--psm", str(psm),
-             "--dpi", str(dpi), "tsv"],
+            [find_tesseract() or "tesseract", png, "stdout"]
+            + (["--tessdata-dir", TESSDATA] if TESSDATA else [])
+            + ["-l", lang, "--psm", str(psm), "--dpi", str(dpi), "tsv"],
             capture_output=True, text=True, env=env, encoding="utf-8", creationflags=NO_WINDOW)
     finally:
         try:
@@ -405,9 +507,32 @@ def extract_all(doc, args):
     n = len(doc)
     pages = [None] * n
     ocr_pages = [i for i in range(n) if needs_ocr(doc[i], args.ocr)]
+    if args.ocr == "auto" and ocr_pages and n - len(ocr_pages) >= n / 2:
+        # PDF con texto real: las páginas casi vacías son fotos/ilustraciones
+        # (portada, láminas...). Se dejan como imagen, sin OCR; solo se hace OCR
+        # en páginas con texto ilegible (fuentes mal codificadas).
+        ocr_pages = [i for i in ocr_pages if len(doc[i].get_text().strip()) >= 25]
+    # En modo automático, si el PDF ya tiene texto en otras páginas, un fallo del OCR
+    # (Tesseract o idioma que falta, error en una página) no detiene la conversión.
+    soft = args.ocr == "auto" and any(
+        len(doc[i].get_text().strip()) >= 25 for i in range(n) if i not in set(ocr_pages))
+    ocr_failed = []
+
+    def ocr_problem(msg, idxs):
+        short = msg.strip().splitlines()[0][:200] if msg.strip() else "?"
+        if not soft:
+            sys.exit(msg)
+        log(t("ocr_skip", k=len(idxs), msg=short.replace("ERROR: ", "").rstrip(".")))
+
     if ocr_pages:
-        if not tesseract_available():
-            sys.exit(t("err_tess"))
+        try:
+            if not tesseract_available():
+                raise OcrUnavailable(t("err_tess"))
+            prepare_tessdata(args.ocr_lang)
+        except OcrUnavailable as e:
+            ocr_problem(str(e), ocr_pages)
+            ocr_pages = []
+    if ocr_pages:
         log(t("ocr_start", k=len(ocr_pages), n=n, lang=args.ocr_lang, dpi=args.ocr_dpi))
     tmp = tempfile.mkdtemp(prefix="pdf2epub_")
     try:
@@ -429,13 +554,24 @@ def extract_all(doc, args):
                         cf.wait(list(futs.values()), return_when=cf.FIRST_COMPLETED)
                 else:
                     pages[i] = native_lines(page, i)
+            first_err = None
             for i, f in futs.items():
-                pages[i] = f.result()
+                try:
+                    pages[i] = f.result()
+                except Exception as e:
+                    if not soft:
+                        raise
+                    first_err = first_err or str(e)
+                    ocr_failed.append(i)
+                    pages[i] = native_lines(doc[i], i)
                 done_count += 1
                 if done_count % 10 == 0 or done_count == len(futs):
                     log(t("ocr_progress", a=done_count, b=len(futs)))
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
+    if ocr_failed:
+        ocr_problem(first_err, ocr_failed)
+        ocr_pages = [i for i in ocr_pages if i not in set(ocr_failed)]
     # páginas escaneadas que son ilustraciones / color -> se guardan como imagen
     image_pages = {}
     if ocr_pages and args.image_pages != "off":

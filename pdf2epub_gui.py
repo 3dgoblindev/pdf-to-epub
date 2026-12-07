@@ -31,7 +31,8 @@ STR = {
   "cover": " Portada ", "cover_page": "Usar la página", "cover_of": "del PDF", "cover_img": "Imagen:", "browse": "Examinar...", "cover_none": "Sin portada",
   "ocr": " OCR (para PDFs escaneados) ", "ocr_mode": "Modo:",
   "ocr_auto": "Automático (solo páginas sin texto)", "ocr_off": "Desactivado", "ocr_force": "Forzar en todas las páginas",
-  "ocr_lang": "Idioma del libro:", "tess_ok": "Tesseract encontrado.",
+  "ocr_lang": "Idioma del libro:", "tess_ok": "Tesseract encontrado",
+  "tess_dl": "— los idiomas que falten se descargan solos.",
   "tess_no": "Tesseract NO encontrado (solo hace falta para PDFs escaneados): github.com/UB-Mannheim/tesseract/wiki",
   "options": " Opciones ", "opt_images": "Incluir imágenes",
   "opt_imgpages": "Páginas escaneadas con ilustraciones/color: guardarlas como imagen",
@@ -56,7 +57,8 @@ STR = {
   "cover": " Cover ", "cover_page": "Use page", "cover_of": "of the PDF", "cover_img": "Image:", "browse": "Browse...", "cover_none": "No cover",
   "ocr": " OCR (for scanned PDFs) ", "ocr_mode": "Mode:",
   "ocr_auto": "Automatic (only pages without text)", "ocr_off": "Off", "ocr_force": "Force on all pages",
-  "ocr_lang": "Book language:", "tess_ok": "Tesseract found.",
+  "ocr_lang": "Book language:", "tess_ok": "Tesseract found",
+  "tess_dl": "— missing languages are downloaded automatically.",
   "tess_no": "Tesseract NOT found (only needed for scanned PDFs): github.com/UB-Mannheim/tesseract/wiki",
   "options": " Options ", "opt_images": "Include images",
   "opt_imgpages": "Scanned pages with pictures/colour: keep them as images",
@@ -201,7 +203,13 @@ class App:
         ttk.Combobox(lf, textvariable=self.var_lang, values=OCR_LANGS, width=12).grid(
             row=1, column=1, sticky="w", padx=6, pady=2)
         t_ok = pdf2epub.find_tesseract()
-        ttk.Label(lf, text=T("tess_ok") if t_ok else T("tess_no")).grid(
+        if t_ok:
+            langs = sorted((pdf2epub.installed_langs(pdf2epub.system_tessdata())
+                            | pdf2epub.installed_langs(pdf2epub.user_tessdata())) - {"osd", "equ"})
+            tess_txt = T("tess_ok") + (" (" + ", ".join(langs) + ")" if langs else "") + " " + T("tess_dl")
+        else:
+            tess_txt = T("tess_no")
+        ttk.Label(lf, text=tess_txt, wraplength=560).grid(
             row=2, column=0, columnspan=2, sticky="w", padx=6, pady=(2, 6))
 
         # ---- opciones

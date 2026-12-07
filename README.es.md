@@ -5,6 +5,8 @@ Sin subir archivos, sin límite de megas, sin pagar, sin cuentas. Funciona en tu
 
 [🇬🇧 Read in English](README.md)
 
+**⬇️ [Descargar PDF-a-EPUB.exe para Windows](https://github.com/3dgoblindev/pdf-to-epub/releases/latest/download/PDF-a-EPUB.exe)** (un solo archivo, no hace falta instalar Python). Todas las versiones: [Releases](https://github.com/3dgoblindev/pdf-to-epub/releases).
+
 > ## ⚠️ Aviso: esto está megavibecodeado
 > Estaba hasta la polla de que todas las herramientas de PDF y EPUB tuvieran límite de megas o fueran de pago.
 > Así que me puse con una IA (Claude) y lo vibecodeé hasta que hizo lo que yo quería.

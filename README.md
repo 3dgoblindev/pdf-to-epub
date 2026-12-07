@@ -5,6 +5,8 @@ No uploads, no file-size limits, no paywall, no account. It runs on your machine
 
 [🇪🇸 Leer en español](README.es.md)
 
+**⬇️ [Download PDF-a-EPUB.exe for Windows](https://github.com/3dgoblindev/pdf-to-epub/releases/latest/download/PDF-a-EPUB.exe)** (single file, no Python needed). All versions: [Releases](https://github.com/3dgoblindev/pdf-to-epub/releases).
+
 > ## ⚠️ Heads up: this is mega vibe-coded
 > I got sick and tired of every PDF/EPUB tool out there either having a megabyte limit or being paid.
 > So I sat down with an AI (Claude) and vibe-coded this thing until it did what I wanted.
