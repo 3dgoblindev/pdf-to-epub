@@ -38,7 +38,7 @@ try:
 except ImportError:  # versiones antiguas
     import fitz
 
-VERSION = "1.2"
+VERSION = "1.3"
 
 TERMINAL = tuple('.!?…:"”»')
 BULLETS = "•●▪◦■□◆"
@@ -85,6 +85,9 @@ MSG = {
   "title_line": "  Título: {title}",
   "author_part": " · Autor: {author}",
   "chap_line": "  {n} capítulos ({how}), ~{words:,} palabras, {imgs} imágenes, {removed} cabeceras/pies/números de página eliminados",
+  "how_journal": "{n} artículos, formato revista", "how_merge": "{n} PDF unidos",
+  "h_merge": "Unir todos los PDF de entrada en un solo libro (cada PDF, un capítulo o sección)",
+  "h_journal": "Formato revista científica: cada PDF es un artículo (título, autores, resumen, referencias)",
   "how_toc": "índice del PDF", "how_heads": "cabeceras de página", "how_titles": "títulos detectados",
   "ocr_done": "  OCR aplicado a {n} páginas: revisa el texto, el OCR nunca es perfecto.",
   "desc": "Convierte PDF a EPUB limpio, con OCR opcional y portada.",
@@ -140,6 +143,9 @@ MSG = {
   "title_line": "  Title: {title}",
   "author_part": " · Author: {author}",
   "chap_line": "  {n} chapters ({how}), ~{words:,} words, {imgs} images, {removed} headers/footers/page numbers removed",
+  "how_journal": "{n} articles, journal format", "how_merge": "{n} PDFs joined",
+  "h_merge": "Join all input PDFs into one book (each PDF becomes a chapter or section)",
+  "h_journal": "Scientific journal format: each PDF is an article (title, authors, abstract, references)",
   "how_toc": "PDF outline", "how_heads": "running heads", "how_titles": "detected headings",
   "ocr_done": "  OCR applied to {n} pages: please proofread, OCR is never perfect.",
   "desc": "Convert PDF to a clean EPUB, with optional OCR and cover.",
@@ -168,8 +174,10 @@ MSG = {
 
 # Textos que se escriben DENTRO del libro (según el idioma del libro)
 BOOK = {
- "es": {"toc": "Índice", "cover": "Portada", "start": "Inicio", "part": "Parte", "of": "de", "cont": "cont."},
- "en": {"toc": "Contents", "cover": "Cover", "start": "Start", "part": "Part", "of": "of", "cont": "cont."},
+ "es": {"toc": "Índice", "cover": "Portada", "start": "Inicio", "part": "Parte", "of": "de", "cont": "cont.",
+        "articles": "artículos", "various": "Varios autores"},
+ "en": {"toc": "Contents", "cover": "Cover", "start": "Start", "part": "Part", "of": "of", "cont": "cont.",
+        "articles": "articles", "various": "Various authors"},
 }
 
 
@@ -1164,6 +1172,323 @@ def split_chapters(elements, book_title, chunk_pages):
 
 
 # --------------------------------------------------------------------------
+# Formato revista científica: cada PDF es un artículo
+# --------------------------------------------------------------------------
+ABSTRACT_RE = re.compile(r"^\s*(abstract|summary|resumen|résumé|resumo|zusammenfassung|riassunto|sommario)"
+                         r"(?=\W|$)[\s.:—–-]*", re.I)
+KEYWORDS_RE = re.compile(r"^\s*(key\s*-?\s*words?|index terms|palabras\s+clave|mots[- ]cl[ée]s|"
+                         r"schlüsselwörter|parole chiave|palavras-chave)(?=\W|$)[\s.:—–-]*", re.I)
+REFS_RE = re.compile(r"^\s*(?:\d+\.?|[IVX]+\.)?\s*(references?(?: and notes| cited)?|bibliography|literature cited|"
+                     r"works cited|cited literature|referencias(?: bibliográficas)?|bibliografía|bibliographie|"
+                     r"literatur(?:verzeichnis)?|riferimenti bibliografici|bibliografia|referências)\s*:?\s*$", re.I)
+REFS_HEAD_RE = re.compile(REFS_RE.pattern.replace(r"\s*:?\s*$", r"\b"), re.I)
+JOURNAL_TEXT = ("p", "nota", "li")
+
+
+def _etext(e):
+    return e.get("text", "") if e["t"] == "h" else plain(e.get("runs", []))
+
+
+def _strip_prefix(runs, nchars):
+    """Quita los primeros 'nchars' caracteres de una lista de runs."""
+    out = []
+    for r in runs:
+        r = list(r)
+        if nchars > 0:
+            cut = min(nchars, len(r[0]))
+            r[0] = r[0][cut:]
+            nchars -= cut
+        if r[0]:
+            out.append(r)
+    if out:
+        out[0][0] = out[0][0].lstrip()
+    return out
+
+
+JUNK_RE = re.compile(r"https?://|www\.|wayback machine|copyright|©|\bdoi\b|10\.\d{4,}/|\bissn\b|\.qxd|"
+                     r"downloaded from|all rights reserved|sagepub|hosted at|published online|^home about", re.I)
+DROP_RE = re.compile(r"^\s*the wayback machine\b", re.I)
+SMALL_WORDS = {"a", "an", "the", "of", "to", "in", "on", "for", "with", "from", "as", "at", "is", "are", "or",
+               "el", "la", "los", "las", "en", "para", "con", "una", "un", "le", "les", "du", "des", "der",
+               "die", "das", "und", "sobre", "entre", "por"}
+NAME_LINK = {"and", "&", "y", "e", "de", "del", "van", "von", "da", "der", "la", "le", "di", "dos"}
+
+
+def _clean_title(s):
+    s = re.sub(r"https?://\S+|www\.\S+", " ", s)
+    s = re.sub(r"\[\d+\]|(?<=[a-z?!.])\d{1,2}$", "", s)        # llamadas a nota: "stories?[1]", "Circle1"
+    s = re.sub(r"^\s*\d+\s*[.)]\s*(?=\D)", "", s)               # "2.THE GAME" -> "THE GAME"
+    s = re.sub(r"\s+", " ", s).strip(" -–—:")
+    if s.isupper() and len(s) > 12:
+        ws = s.lower().split()
+        s = " ".join(w if (k and w in SMALL_WORDS) else w[:1].upper() + w[1:] for k, w in enumerate(ws))
+    return s
+
+
+def _title_words(s):
+    return {w for w in nrm(s).split() if len(w) > 2}
+
+
+def _overlap(cand, ref):
+    a, b = _title_words(cand), _title_words(ref)
+    return len(a & b) / len(a) if a else 0.0
+
+
+def _plain_name(s):
+    s = re.sub(r"^\s*by\s+", "", s, flags=re.I)
+    return re.sub(r"[\d*†‡§¶]+", "", s).strip(" ,")
+
+
+def _looks_name(s):
+    w = _plain_name(s).replace(",", " ").split()
+    return (2 <= len(w) <= 10 and not JUNK_RE.search(s)
+            and all(x[:1].isupper() or x.lower() in NAME_LINK for x in w)
+            and not any(x.lower() in SMALL_WORDS - NAME_LINK for x in w))
+
+
+def _is_subtitle(s):
+    s = s.strip()
+    if not s or JUNK_RE.search(s) or ABSTRACT_RE.match(s) or KEYWORDS_RE.match(s) or REFS_RE.match(s):
+        return False
+    if re.match(r"^(\d+(\.\d+)*\.?|[IVX]+\.)\s", s) or re.match(r"^(introduction|introducción)\b", s, re.I):
+        return False
+    if s[0] in "-–—:":
+        return True
+    w = s.split()
+    return 3 <= len(w) <= 16 and any(x.lower() in SMALL_WORDS for x in w) and not _looks_name(s)
+
+
+def make_article(d):
+    els = [dict(e) for e in d["elements"] if e["t"] == "img" or not DROP_RE.match(_etext(e))]
+    for e in els:
+        e.pop("chapter", None)
+    p0 = min((e.get("page", 0) for e in els), default=0)
+
+    # 1. título: el candidato que más se parece al título de los metadatos o al nombre del archivo
+    refs = [r for r in (d["meta_title"], os.path.splitext(os.path.basename(d["path"]))[0]) if r]
+    cands = []
+    for i, e in enumerate(els[:40]):
+        if e["t"] == "h" and e.get("page", 0) <= p0 + 2:
+            ct = _clean_title(e["text"])
+            if len(ct) >= 3 and not JUNK_RE.search(ct) and not ABSTRACT_RE.match(ct) and not REFS_RE.match(ct) \
+                    and not KEYWORDS_RE.match(ct):
+                cands.append(i)
+    ti, best = None, 0.0
+    for i in cands:
+        sc = max((_overlap(_clean_title(els[i]["text"]), r) for r in refs), default=0.0)
+        if sc > best + 1e-9:
+            ti, best = i, sc
+    if best < 0.5:
+        ti = None
+        first_pg = [i for i in cands if els[i].get("page", 0) == els[cands[0]].get("page", 0)] if cands else []
+        lvl1 = [i for i in first_pg if els[i]["lvl"] == 1]
+        ti = (lvl1 or first_pg or [None])[0]
+
+    if ti is None:
+        title, tpage, before, after = (d["meta_title"] or d["title"]), p0, [], els
+    else:
+        title, tpage = _clean_title(els[ti]["text"]), els[ti].get("page", 0)
+        before, after = els[:ti], els[ti + 1:]
+        # título en dos líneas detectado como dos títulos seguidos
+        xi = 1 if (len(after) > 1 and after[0]["t"] == "h" and _looks_name(after[0]["text"])
+                   and after[1]["t"] == "h" and after[1]["lvl"] == els[ti]["lvl"]) else 0
+        nx = after[xi] if after else None
+        if nx and nx["t"] == "h" and nx.get("page") == tpage and not _looks_name(nx["text"]) \
+                and not _is_subtitle(nx["text"]) and not ABSTRACT_RE.match(nx["text"]) \
+                and not re.match(r"^(introduction|introducción|\d)", nx["text"].strip(), re.I) \
+                and (nx["lvl"] == els[ti]["lvl"] or len(nx["text"].split()) <= 4) \
+                and len(title) + len(nx["text"]) < 220:
+            title += " " + _clean_title(after.pop(xi)["text"])
+        # subtítulo: el siguiente título cercano que no es un nombre ni una sección
+        for k in range(min(3, len(after))):
+            e = after[k]
+            if e.get("page", 0) != tpage:
+                break
+            if e["t"] == "h":
+                if _is_subtitle(e["text"]):
+                    sub = _clean_title(e["text"])
+                    title = title.rstrip(" :") + (" " if title.endswith(("?", "!")) else ": ") + sub
+                    del after[k]
+                break
+            if len(_etext(e).split()) > 15:
+                break
+
+    # 2. bloque de autores y afiliaciones, justo después del título
+    header, j, words = [], 0, 0
+    while j < len(after) and j < 12:
+        e = after[j]
+        tx = _etext(e)
+        if e.get("page", 0) != tpage or ABSTRACT_RE.match(tx) or KEYWORDS_RE.match(tx):
+            break
+        if e["t"] == "h" and not _looks_name(tx):
+            break
+        if e["t"] not in JOURNAL_TEXT + ("h",):
+            break
+        n = len(tx.split())
+        if n > 60 and j > 0:
+            break
+        words += n
+        header.append(e)
+        j += 1
+    if words > 150:
+        header, j = [], 0
+    rest = after[j:]
+
+    def runs_of(e):
+        return e.get("runs") or [[e.get("text", ""), False, False, False]]
+    ai = next((k for k, e in enumerate(header) if re.match(r"^\s*by\s+\S", _etext(e), re.I)), None)
+    if ai is None:
+        ai = next((k for k, e in enumerate(header) if e["t"] == "h" and _looks_name(_etext(e))), None)
+    if ai is None:
+        ai = next((k for k, e in enumerate(header) if _looks_name(_etext(e))), None)
+    if ai is None:
+        ai = next((k for k, e in enumerate(header) if not JUNK_RE.search(_etext(e))), None)
+    by_ref = next((m.group(1) for r in refs for m in [re.search(
+        r"\bby\s+([A-ZÁÉÍÓÚÑ][\w.'-]+(?:\s+[A-ZÁÉÍÓÚÑ][\w.'-]+){1,3})\s*$", r)] if m), None)
+    if by_ref and (ai is None or not re.match(r"^\s*by\s", _etext(header[ai]), re.I)
+                   and not _looks_name(_etext(header[ai]))):
+        ai = None
+    authors_clean, block = "", []
+    if ai is not None:
+        a_runs = [list(r) for r in runs_of(header[ai])]
+        m = re.match(r"^\s*by\s+", plain(a_runs), re.I)
+        if m:
+            a_runs = _strip_prefix(a_runs, m.end())
+        authors_clean = _plain_name("".join(r[0] for r in a_runs if not r[3]))
+        block.append({"t": "authors", "runs": a_runs, "page": tpage})
+    elif by_ref:
+        authors_clean = by_ref
+        block.append({"t": "authors", "runs": [[by_ref, False, False, False]], "page": tpage})
+    elif d["author"] and d["author"].lower() not in ("administrator", "admin", "user", "owner"):
+        authors_clean = d["author"]
+        block.append({"t": "authors", "runs": [[d["author"], False, False, False]], "page": tpage})
+    an = nrm(re.sub(r"\d", "", authors_clean))
+    for k, e in enumerate(header):
+        if k == ai or (an and nrm(re.sub(r"\d", "", _plain_name(_etext(e)))) == an):
+            continue
+        block.append({"t": "affil", "runs": runs_of(e), "page": e.get("page", 0)})
+    # lo que había antes del título (cabecera de la revista, página de copyright...): letra pequeña
+    if before:
+        kind = "affil" if sum(len(_etext(e).split()) for e in before) <= 200 else "nota"
+        block += [{"t": kind, "runs": runs_of(e), "page": e.get("page", 0)} for e in before
+                  if e["t"] != "img" and _etext(e).strip()]
+
+    # 3. título y autor repetidos al principio del texto (portadillas de la editorial)
+    tn, cleaned, seen_body = nrm(title), [], False
+    for k, e in enumerate(rest):
+        tx = _etext(e)
+        if ABSTRACT_RE.match(tx) or KEYWORDS_RE.match(tx) or re.match(r"^\W*(introduction|introducción)\b", tx, re.I) \
+                or (e["t"] == "p" and len(tx.split()) > 40 and e.get("page", 0) > tpage):
+            seen_body = True
+        if not seen_body and k < 40 and e["t"] == "h":
+            en = nrm(_clean_title(e["text"]))
+            if (en and len(en.split()) >= 2 and en in tn) or (an and nrm(re.sub(r"\d", "", e["text"])) == an):
+                continue
+        cleaned.append(e)
+    rest = cleaned
+
+    # 4. resumen y palabras clave
+    out, in_abs, kw_label = [], False, None
+    for k, e in enumerate(rest):
+        tx = _etext(e)
+        early = k < 100
+        if early and e["t"] in ("h",) + JOURNAL_TEXT and ABSTRACT_RE.match(tx) and len(tx.split()) <= 3:
+            out.append({"t": "abs_h", "text": ABSTRACT_RE.match(tx).group(1).capitalize(), "page": e.get("page", 0)})
+            in_abs = True
+            continue
+        if early and e["t"] in JOURNAL_TEXT and ABSTRACT_RE.match(tx) and len(tx.split()) > 12:
+            m = ABSTRACT_RE.match(tx)
+            out.append({"t": "abs_h", "text": m.group(1).capitalize(), "page": e.get("page", 0)})
+            out.append({"t": "abstract", "runs": _strip_prefix(e["runs"], m.end()), "page": e.get("page", 0)})
+            in_abs = True
+            continue
+        if early and e["t"] in ("h",) + JOURNAL_TEXT and KEYWORDS_RE.match(tx):
+            m = KEYWORDS_RE.match(tx)
+            label = m.group(1)[:1].upper() + m.group(1)[1:].lower()
+            body_runs = _strip_prefix(runs_of(e), m.end()) if e["t"] != "h" else []
+            in_abs = False
+            if not plain(body_runs).strip():
+                kw_label = label             # la lista viene en el párrafo siguiente
+                continue
+            out.append({"t": "keywords", "runs": [[label + ": ", True, False, False]] + body_runs,
+                        "page": e.get("page", 0)})
+            continue
+        if kw_label and e["t"] in JOURNAL_TEXT:
+            out.append({"t": "keywords", "runs": [[kw_label + ": ", True, False, False]] + runs_of(e),
+                        "page": e.get("page", 0)})
+            kw_label = None
+            continue
+        kw_label = None
+        if in_abs and e["t"] == "p":
+            out.append(dict(e, t="abstract"))
+            continue
+        if in_abs and e["t"] == "nota":
+            out.append(e)
+            continue
+        in_abs = False
+        out.append(e)
+    rest = out
+
+    # 5. referencias: todo lo que va tras el título "References" hasta el siguiente título
+    in_refs = False
+    for e in rest:
+        tx = _etext(e)
+        if e["t"] == "h":
+            in_refs = bool(REFS_RE.match(tx) or (REFS_HEAD_RE.match(tx) and len(tx.split()) <= 4))
+        elif e["t"] in JOURNAL_TEXT and len(tx.split()) <= 4 and REFS_RE.match(tx):
+            pg = e.get("page", 0)
+            e.clear()
+            e.update({"t": "h", "lvl": 2, "text": tx.strip(), "page": pg})
+            in_refs = True
+        elif in_refs and e["t"] in JOURNAL_TEXT:
+            e["t"] = "ref"
+    for e in rest:
+        if e["t"] == "h":
+            e["lvl"] = max(2, min(e.get("lvl", 2), 3))
+
+    head = [{"t": "h", "lvl": 1, "text": title, "page": tpage}]
+    authors_line = re.sub(r"\s+", " ", authors_clean)
+    return {"title": title, "els": head + block + rest, "authors_line": authors_line,
+            "authors_meta": authors_clean}
+
+
+def journal_cover(title, chapters):
+    """Portada sencilla generada: título, número de artículos y la lista de títulos."""
+    doc = fitz.open()
+    W, H = 600, 900
+    page = doc.new_page(width=W, height=H)
+
+    def fit(s):
+        return s.encode("latin-1", "replace").decode("latin-1")
+    page.draw_rect(fitz.Rect(0, 0, W, 150), color=None, fill=(0.12, 0.22, 0.36))
+    page.insert_textbox(fitz.Rect(40, 50, W - 40, 120),
+                        fit(f"{len(chapters)} {bt('articles')}  ·  {datetime.date.today():%Y}"),
+                        fontsize=16, fontname="tiro", color=(1, 1, 1), align=1)
+    size = 40 if len(title) < 40 else 32 if len(title) < 80 else 24
+    spare = page.insert_textbox(fitz.Rect(50, 200, W - 50, 470), fit(title), fontsize=size, fontname="tibo",
+                                align=1, color=(0.1, 0.1, 0.1))
+    ly = 470 - max(0, spare) + 30
+    page.draw_line(fitz.Point(150, ly), fitz.Point(W - 150, ly), color=(0.12, 0.22, 0.36), width=1.5)
+    y = ly + 35
+    for ch in chapters[:9]:
+        tt = ch["title"] if len(ch["title"]) < 95 else ch["title"][:92] + "..."
+        r = fitz.Rect(70, y, W - 70, y + 44)
+        page.insert_textbox(r, fit(tt), fontsize=11.5, fontname="tibo", align=1, color=(0.15, 0.15, 0.15))
+        y += 30 if len(tt) < 60 else 44
+        if ch.get("authors_line"):
+            au = ch["authors_line"] if len(ch["authors_line"]) < 80 else ch["authors_line"][:77] + "..."
+            page.insert_textbox(fitz.Rect(70, y - 8, W - 70, y + 14), fit(au), fontsize=9.5, fontname="tiit",
+                                align=1, color=(0.35, 0.35, 0.35))
+            y += 16
+        if y > H - 60:
+            break
+    if len(chapters) > 9 and y <= H - 40:
+        page.insert_textbox(fitz.Rect(70, y, W - 70, y + 20), "...", fontsize=12, fontname="tiro", align=1)
+    pix = page.get_pixmap(dpi=144)
+    return pix.tobytes("jpeg", jpg_quality=90), "jpg"
+
+
+# --------------------------------------------------------------------------
 # Escritura del EPUB
 # --------------------------------------------------------------------------
 CSS = """\
@@ -1184,6 +1509,37 @@ img { max-width: 100%; height: auto; }
 .cover { text-align: center; margin: 0; padding: 0; }
 .cover img { max-width: 100%; max-height: 100%; height: auto; }
 sup { font-size: 0.75em; line-height: 0; }
+"""
+
+JOURNAL_CSS = """\
+@charset "utf-8";
+html { font-size: 100%; }
+body { margin: 0 4%; font-family: Georgia, "Times New Roman", serif; line-height: 1.45; text-align: justify;
+       hyphens: auto; -webkit-hyphens: auto; }
+p { margin: 0; text-indent: 1.2em; orphans: 2; widows: 2; }
+h1 + p, h2 + p, h3 + p, p.first, img + p, ul + p, p.nota + p, p.keywords + p, .fig + p { text-indent: 0; }
+h1, h2, h3 { line-height: 1.25; page-break-after: avoid; break-after: avoid; text-align: left; }
+h1 { font-size: 1.45em; text-align: center; margin: 1.4em 0 0.7em; }
+h2 { font-size: 1.1em; margin: 1.6em 0 0.5em; }
+h3 { font-size: 1em; font-style: italic; margin: 1.2em 0 0.4em; }
+p.authors { text-align: center; text-indent: 0; margin: 0.4em 0 0.2em; }
+p.affil { text-align: center; text-indent: 0; font-size: 0.8em; font-style: italic; margin: 0.1em 0; }
+p.abs-h { text-align: center; text-indent: 0; font-weight: bold; font-variant: small-caps;
+          letter-spacing: 0.05em; margin: 1.5em 0 0.3em; }
+p.abstract { text-indent: 0; font-size: 0.9em; margin: 0 6% 0.4em; }
+p.keywords { text-indent: 0; font-size: 0.85em; margin: 0.6em 6% 1.5em; }
+p.ref { text-indent: -1.5em; padding-left: 1.5em; font-size: 0.8em; margin: 0.15em 0; text-align: left; }
+p.nota { font-size: 0.8em; text-indent: 0; margin: 0.3em 0; }
+ul { margin: 0.6em 0; padding-left: 1.6em; }
+li { margin: 0.2em 0; }
+figure, .fig { margin: 1.2em 0; text-align: center; page-break-inside: avoid; }
+img { max-width: 100%; height: auto; }
+.cover { text-align: center; margin: 0; padding: 0; }
+.cover img { max-width: 100%; max-height: 100%; height: auto; }
+sup { font-size: 0.75em; line-height: 0; }
+p.toc-title { text-indent: 0; font-weight: bold; margin: 0.9em 0 0; text-align: left; }
+p.toc-auth { text-indent: 0; font-style: italic; font-size: 0.85em; margin: 0; text-align: left; }
+p.toc-title a { text-decoration: none; color: inherit; }
 """
 
 
@@ -1260,6 +1616,12 @@ def chapter_html(ch, idx, lang, nav_sub):
                 ul.append(h)
         elif t == "img":
             parts.append(f'<div class="fig"><img src="images/{e["name"]}" alt=""/></div>')
+        elif t in ("authors", "affil", "abstract", "keywords", "ref"):
+            h = runs_to_html(e["runs"])
+            if h:
+                parts.append(f'<p class="{t}">{h}</p>')
+        elif t == "abs_h":
+            parts.append(f'<p class="abs-h">{html.escape(e["text"])}</p>')
     close_ul()
     # el primer título del capítulo: si no hay, ponerlo desde el título
     if not any(p.startswith("<h1") for p in parts):
@@ -1283,12 +1645,27 @@ def write_epub(path, meta, chapters, images, cover, lang):
     uid = "urn:uuid:" + str(uuid.uuid4())
     now = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     files = {}
-    nav_items = []   # (href, title, [(href, title)])
+    per_ch = []      # (href, title, [(href, title)])
     for i, ch in enumerate(chapters, 1):
         sub = []
         files[f"OEBPS/ch{i:03d}.xhtml"] = chapter_html(ch, i, lang, sub)
-        nav_items.append((f"ch{i:03d}.xhtml", ch["title"], [(f"ch{i:03d}.xhtml#{a}", t) for a, t in sub]))
-    files["OEBPS/style.css"] = CSS
+        per_ch.append((f"ch{i:03d}.xhtml", ch["title"], [(f"ch{i:03d}.xhtml#{a}", t) for a, t in sub]))
+    # libros unidos: cada PDF es una entrada del índice con sus capítulos dentro
+    nav_items = []   # (href, title, [(href, title)])
+    k = 0
+    while k < len(chapters):
+        g = chapters[k].get("group")
+        j = k + 1
+        while g is not None and j < len(chapters) and chapters[j].get("group") == g:
+            j += 1
+        if g is None:
+            nav_items.append(per_ch[k])
+        elif j - k == 1:
+            nav_items.append((per_ch[k][0], g[1], per_ch[k][2]))
+        else:
+            nav_items.append((per_ch[k][0], g[1], [(h, tt) for h, tt, _s in per_ch[k:j]]))
+        k = j
+    files["OEBPS/style.css"] = JOURNAL_CSS if meta.get("journal") else CSS
 
     # nav (EPUB 3)
     def li(href, title, sub):
@@ -1301,14 +1678,20 @@ def write_epub(path, meta, chapters, images, cover, lang):
     files["OEBPS/nav.xhtml"] = xhtml(bt("toc"), nav_body, lang)
 
     # NCX (compatibilidad)
-    pts = []
-    for k, (href, title, _s) in enumerate(nav_items, 1):
-        pts.append(f'<navPoint id="n{k}" playOrder="{k}"><navLabel><text>{html.escape(title)}</text></navLabel>'
-                   f'<content src="{href}"/></navPoint>')
+    pts, order = [], 0
+    for href, title, sub in nav_items:
+        order += 1
+        kids = ""
+        for h2, t2 in sub:
+            order += 1
+            kids += (f'<navPoint id="n{order}" playOrder="{order}"><navLabel><text>{html.escape(t2)}</text>'
+                     f'</navLabel><content src="{h2}"/></navPoint>')
+        pts.append(f'<navPoint id="n{order - len(sub)}" playOrder="{order - len(sub)}"><navLabel><text>'
+                   f'{html.escape(title)}</text></navLabel><content src="{href}"/>{kids}</navPoint>')
     files["OEBPS/toc.ncx"] = (
         '<?xml version="1.0" encoding="utf-8"?>\n'
         '<ncx xmlns="http://www.daisy.org/z3986/2005/ncx/" version="2005-1">\n'
-        f'<head><meta name="dtb:uid" content="{uid}"/><meta name="dtb:depth" content="1"/>'
+        f'<head><meta name="dtb:uid" content="{uid}"/><meta name="dtb:depth" content="2"/>'
         '<meta name="dtb:totalPageCount" content="0"/><meta name="dtb:maxPageNumber" content="0"/></head>\n'
         f'<docTitle><text>{html.escape(meta["title"])}</text></docTitle>\n<navMap>\n' + "\n".join(pts) +
         "\n</navMap>\n</ncx>\n")
@@ -1331,6 +1714,16 @@ def write_epub(path, meta, chapters, images, cover, lang):
         spine.append('<itemref idref="cover"/>')
         cover_meta = '<meta name="cover" content="cover-image"/>'
         guide = '<guide><reference type="cover" title="' + bt("cover") + '" href="cover.xhtml"/></guide>'
+    if meta.get("journal") and len(chapters) > 1:
+        # sumario visible, como en una revista
+        rows = []
+        for i, ch in enumerate(chapters, 1):
+            rows.append(f'<p class="toc-title"><a href="ch{i:03d}.xhtml">{html.escape(ch["title"])}</a></p>')
+            if ch.get("authors_line"):
+                rows.append(f'<p class="toc-auth">{html.escape(ch["authors_line"])}</p>')
+        files["OEBPS/contents.xhtml"] = xhtml(bt("toc"), f'<h1>{bt("toc")}</h1>\n' + "\n".join(rows), lang)
+        manifest.append('<item id="contents" href="contents.xhtml" media-type="application/xhtml+xml"/>')
+        spine.append('<itemref idref="contents"/>')
     for i in range(1, len(chapters) + 1):
         manifest.append(f'<item id="ch{i:03d}" href="ch{i:03d}.xhtml" media-type="application/xhtml+xml"/>')
         spine.append(f'<itemref idref="ch{i:03d}"/>')
@@ -1471,40 +1864,41 @@ def epub_input_to_mobi(args):
     return out
 
 
-def convert(args):
-    if args.input.lower().endswith(".epub"):
-        return epub_input_to_mobi(args)
-    fmt = getattr(args, "format", None) or "epub"
-    doc = fitz.open(args.input)
+def read_pdf(args, path, cover_mode="args", title=None, author=None, skip_spec=""):
+    """Lee un PDF y devuelve su estructura: elementos, imágenes, portada y metadatos.
+    cover_mode: 'args' = según las opciones de portada; 'none' = sin portada."""
+    doc = fitz.open(path)
     if doc.needs_pass:
         sys.exit(t("err_pass"))
     n = len(doc)
-    log(t("reading", name=os.path.basename(args.input), n=n))
+    log(t("reading", name=os.path.basename(path), n=n))
     md = doc.metadata or {}
     mt = re.sub(r"\.pdf$", "", (md.get("title") or "").strip(), flags=re.I)
-    if re.search(r"libgen|z-lib|\.pdf|microsoft word", mt, re.I):
-        mt = ""
-    title = args.title or mt or os.path.splitext(os.path.basename(args.input))[0]
-    author = args.author if args.author is not None else (md.get("author") or "").strip()
-    args.ocr_lang = args.ocr_lang or ("spa" if UI_LANG == "es" else "eng")
-    lang = args.lang or LANG_MAP.get(args.ocr_lang.split("+")[0], "es")
-    set_book_lang(lang)
+    if re.search(r"libgen|z-lib|\.pdf|\.qxd|\.docx?|\.indd|microsoft word|untitled|^title$|\.\.", mt, re.I) \
+            or len(re.findall(r"\b[^\W\d_]{3,}\b", mt)) < 2:
+        mt = ""     # metadatos de maquetación, no un título
+    title = title or mt or os.path.splitext(os.path.basename(path))[0]
+    md_author = (md.get("author") or "").strip()
+    if re.fullmatch(r"(?i)administrator|admin|user|owner|unknown|author|autor|usuario|[\W\d_]*", md_author):
+        md_author = ""
+    author = author if author is not None else md_author
 
     # ---- portada
     cover = None
     skip_cover_page = None
-    if args.cover:
-        cover = image_bytes_for_cover(args.cover)
-    elif not args.no_cover:
-        cp = (args.cover_page or 1) - 1
-        if not 0 <= cp < n:
-            sys.exit(t("err_coverpage", n=n))
-        pix = doc[cp].get_pixmap(dpi=150)
-        cover = (pix.tobytes("jpeg", jpg_quality=90), "jpg")
-        if len(doc[cp].get_text().split()) < 80:
-            skip_cover_page = cp   # la página de portada no se repite como texto
+    if cover_mode == "args":
+        if args.cover:
+            cover = image_bytes_for_cover(args.cover)
+        elif not args.no_cover:
+            cp = (args.cover_page or 1) - 1
+            if not 0 <= cp < n:
+                sys.exit(t("err_coverpage", n=n))
+            pix = doc[cp].get_pixmap(dpi=150)
+            cover = (pix.tobytes("jpeg", jpg_quality=90), "jpg")
+            if len(doc[cp].get_text().split()) < 80:
+                skip_cover_page = cp   # la página de portada no se repite como texto
 
-    args.skip_set = parse_pages(args.skip_pages, n)
+    args.skip_set = parse_pages(skip_spec, n)
     if skip_cover_page is not None and not args.cover:
         args.skip_set.add(skip_cover_page)
     pages, ocr_pages, image_pages = extract_all(doc, args)
@@ -1552,12 +1946,46 @@ def convert(args):
     inferred = 0
     if not used_toc and not args.ignore_toc and sum(1 for e in elements if e["t"] == "h" and e["lvl"] == 1) <= 6:
         inferred = infer_chapters_from_heads(elements, heads, n)
-    chapters = split_chapters(elements, title, args.chunk_pages)
-    if not chapters:
-        sys.exit(t("err_nocontent"))
+    return {"path": path, "title": title, "meta_title": mt, "author": author, "cover": cover,
+            "elements": elements, "images": image_files, "used_toc": used_toc, "inferred": inferred,
+            "removed": removed, "ocr_pages": ocr_pages, "pages": n}
 
-    out = args.output or os.path.splitext(args.input)[0] + ".epub"
-    meta = {"title": title, "author": author}
+
+GENERIC_DIRS = {"downloads", "descargas", "desktop", "escritorio", "documents", "documentos", "temp", "tmp"}
+
+
+def collection_title(inputs, docs):
+    """Título por defecto de un libro hecho con varios PDF: el nombre de su carpeta."""
+    dirs = {os.path.dirname(os.path.abspath(p)) for p in inputs}
+    if len(dirs) == 1:
+        name = os.path.basename(dirs.pop())
+        if name and name.lower() not in GENERIC_DIRS and not re.fullmatch(r"[A-Za-z]:?", name):
+            return name
+    return f"{docs[0]['title']} (+{len(docs) - 1})"
+
+
+def join_authors(names):
+    out = []
+    for nm in names:
+        for a in re.split(r"\s*;\s*|\s+and\s+|\s+y\s+", nm or ""):
+            a = a.strip(" ,")
+            if a and a.lower() not in (x.lower() for x in out):
+                out.append(a)
+    if len(out) > 3:
+        return ", ".join(out[:3]) + " et al."
+    return ", ".join(out)
+
+
+def safe_filename(s):
+    s = re.sub(r'[<>:"/\\|?*\x00-\x1f]+', " ", s)
+    s = re.sub(r"\s+", " ", s).strip(" .")
+    return s[:120] or "libro"
+
+
+def finish_book(args, out, title, author, chapters, image_files, cover, lang, how, removed, ocr_count,
+                journal=False):
+    fmt = getattr(args, "format", None) or "epub"
+    meta = {"title": title, "author": author, "journal": journal}
     if args.split_mb and args.split_mb > 0:
         outs, sizes = write_in_parts(out, meta, chapters, image_files, cover, lang, args.split_mb)
         out = outs[0]
@@ -1575,7 +2003,7 @@ def convert(args):
             outs, sizes, mobis = mobis, [os.path.getsize(m) for m in mobis], []
             out = outs[0]
 
-    words = sum(len(plain(e["runs"]).split()) for e in elements if e["t"] in ("p", "li", "nota"))
+    words = sum(len(plain(e["runs"]).split()) for ch in chapters for e in ch["els"] if "runs" in e)
     if len(outs) > 1:
         log(t("done_parts", n=len(outs), mb=args.split_mb))
         for pth, sz in zip(outs, sizes):
@@ -1583,13 +2011,90 @@ def convert(args):
     else:
         log(t("done_one", out=out, mb=sizes[0] / 1048576))
     log(t("title_line", title=title) + (t("author_part", author=author) if author else ""))
-    log(t("chap_line", n=len(chapters), how=t("how_toc" if used_toc else "how_heads" if inferred else "how_titles"),
-          words=words, imgs=len(image_files), removed=removed))
+    log(t("chap_line", n=len(chapters), how=how, words=words, imgs=len(image_files), removed=removed))
     for m in mobis:
         log(t("mobi_done", out=m, mb=os.path.getsize(m) / 1048576))
-    if ocr_pages:
-        log(t("ocr_done", n=len(ocr_pages)))
+    if ocr_count:
+        log(t("ocr_done", n=ocr_count))
     return out
+
+
+def convert(args):
+    inputs = list(getattr(args, "inputs", None) or [args.input])
+    args.input = inputs[0]
+    if len(inputs) == 1 and args.input.lower().endswith(".epub"):
+        return epub_input_to_mobi(args)
+    journal = bool(getattr(args, "journal", False))
+    single = len(inputs) == 1
+    args.ocr_lang = args.ocr_lang or ("spa" if UI_LANG == "es" else "eng")
+    lang = args.lang or LANG_MAP.get(args.ocr_lang.split("+")[0], "es")
+    set_book_lang(lang)
+
+    docs = []
+    for k, path in enumerate(inputs, 1):
+        if single:
+            d = read_pdf(args, path, "none" if journal else "args",
+                         None if journal else args.title, None if journal else args.author, args.skip_pages)
+        else:
+            d = read_pdf(args, path, "args" if (k == 1 and not journal) else "none")
+            # nombres de imagen únicos entre los distintos PDF
+            ren = {nm: f"d{k:02d}_{nm}" for nm in d["images"]}
+            d["images"] = {ren[nm]: data for nm, data in d["images"].items()}
+            for e in d["elements"]:
+                if e["t"] == "img":
+                    e["name"] = ren.get(e["name"], e["name"])
+        docs.append(d)
+
+    image_files = {nm: data for d in docs for nm, data in d["images"].items()}
+    removed = sum(d["removed"] for d in docs)
+    ocr_count = sum(len(d["ocr_pages"]) for d in docs)
+
+    if journal:
+        chapters = [make_article(d) for d in docs]
+        title = args.title or (chapters[0]["title"] if single else collection_title(inputs, docs))
+        author = args.author or (chapters[0]["authors_meta"] if single else bt("various"))
+        if args.cover:
+            cover = image_bytes_for_cover(args.cover)
+        elif args.no_cover:
+            cover = None
+        else:
+            cover = journal_cover(title, chapters)
+        how = t("how_journal", n=len(chapters))
+    else:
+        chapters = []
+        for k, d in enumerate(docs):
+            chs = split_chapters(d["elements"], d["title"], args.chunk_pages)
+            if not single:
+                if not d["meta_title"]:     # sin título en los metadatos: el de la primera página
+                    d["title"] = make_article(d)["title"] or d["title"]
+                if chs and chs[0]["title"] in (bt("start"), os.path.splitext(os.path.basename(d["path"]))[0]):
+                    chs[0]["title"] = d["title"]
+                for c in chs:
+                    c["group"] = (k, d["title"])
+            chapters += chs
+        if single:
+            d = docs[0]
+            title, author = d["title"], d["author"]
+            how = t("how_toc" if d["used_toc"] else "how_heads" if d["inferred"] else "how_titles")
+        else:
+            title = args.title or collection_title(inputs, docs)
+            authors = {join_authors([d["author"]]) for d in docs} - {""}
+            author = args.author or (authors.pop() if len(authors) == 1 else bt("various"))
+            how = t("how_merge", n=len(docs))
+        cover = docs[0]["cover"]
+    if not chapters:
+        sys.exit(t("err_nocontent"))
+
+    if args.output:
+        out = args.output
+    elif single:
+        out = os.path.splitext(args.input)[0] + ".epub"
+    else:
+        folder = getattr(args, "out_dir", None) or os.path.dirname(os.path.abspath(args.input))
+        os.makedirs(folder, exist_ok=True)
+        out = os.path.join(folder, safe_filename(title) + ".epub")
+    return finish_book(args, out, title, author, chapters, image_files, cover, lang, how, removed,
+                       ocr_count, journal=journal)
 
 
 def main():
@@ -1599,10 +2104,12 @@ def main():
     if known.ui_lang:
         set_ui_lang(known.ui_lang)
     ap = argparse.ArgumentParser(description=t("desc"), formatter_class=argparse.ArgumentDefaultsHelpFormatter)
-    ap.add_argument("input", help=t("h_input"))
+    ap.add_argument("input", nargs="+", help=t("h_input"))
     ap.add_argument("-o", "--output", help=t("h_output"))
     ap.add_argument("--ui-lang", choices=["es", "en"], help=t("h_uilang"))
     ap.add_argument("--format", choices=["epub", "mobi", "both"], default="epub", help=t("h_format"))
+    ap.add_argument("--merge", action="store_true", help=t("h_merge"))
+    ap.add_argument("--journal", action="store_true", help=t("h_journal"))
     g = ap.add_argument_group(t("g_meta"))
     g.add_argument("--title", help=t("h_title"))
     g.add_argument("--author", help=t("h_author"))
@@ -1626,9 +2133,33 @@ def main():
     s.add_argument("--chunk-pages", type=int, default=25, help=t("h_chunk"))
     ap.add_argument("--version", action="version", version=f"pdf2epub {VERSION}")
     args = ap.parse_args()
-    if not os.path.isfile(args.input):
-        sys.exit(t("err_nofile", f=args.input))
-    convert(args)
+    for f in args.input:
+        if not os.path.isfile(f):
+            sys.exit(t("err_nofile", f=f))
+    pdfs = [f for f in args.input if f.lower().endswith(".pdf")]
+    if len(pdfs) > 1 and (args.merge or args.journal):
+        others = [f for f in args.input if f not in pdfs]
+        jobs = [dict(inputs=pdfs)] + [dict(inputs=[f], output=None) for f in others]
+    elif len(args.input) > 1:
+        jobs = [dict(inputs=[f], output=None) for f in args.input]
+    else:
+        jobs = [dict(inputs=args.input)]
+    failed = 0
+    for j in jobs:
+        a = argparse.Namespace(**vars(args))
+        a.inputs = j["inputs"]
+        a.input = a.inputs[0]
+        if "output" in j:
+            a.output = j["output"]
+        try:
+            convert(a)
+        except SystemExit as e:
+            if len(jobs) == 1:
+                raise
+            failed += 1
+            log(e.code if isinstance(e.code, str) else f"ERROR ({e.code})")
+    if failed:
+        sys.exit(1)
 
 
 if __name__ == "__main__":

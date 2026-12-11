@@ -40,6 +40,9 @@ chopped up and ugly on an e-reader. This tool tries to rebuild the book properly
 - **MOBI to copy to a Kindle over USB** (`--format mobi` or `both`), nothing else to install. It also converts EPUBs you already
   have to MOBI (`python pdf2epub.py book.epub`). It is classic MOBI: bold, italics, headings, images, cover and table of contents;
   fine CSS is lost.
+- **Join several PDFs into one book** (`--merge`): each PDF becomes a chapter, or a section with its chapters inside the TOC.
+- **Scientific journal format** (`--journal`): each PDF is an article, with title, authors, abstract and keywords set off,
+  sections in the TOC and references in small print; generated cover and contents page. Great for reading papers on a Kindle.
 - **Skip pages** (`--skip-pages 1-2,5`), batch mode (many PDFs / whole folders).
 - **Small classic-Windows-style GUI** with drag & drop, in English and Spanish.
 
@@ -85,6 +88,12 @@ python pdf2epub.py book.pdf --format mobi
 
 # Turn an EPUB you already have into MOBI
 python pdf2epub.py book.epub
+
+# Join several PDFs into one book (in this order)
+python pdf2epub.py ch1.pdf ch2.pdf ch3.pdf --merge --title "My book"
+
+# Several papers as a scientific journal
+python pdf2epub.py papers\*.pdf --journal --title "Game studies readings"
 ```
 
 PowerShell tip: put paths with spaces in quotes, e.g. `python .\pdf2epub.py '.\My Book.pdf'`.

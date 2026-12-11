@@ -27,7 +27,11 @@ STR = {
   "title": "PDF a EPUB", "menu_lang": "Idioma / Language",
   "files": " Archivos PDF o EPUB ", "add_pdf": "Añadir PDF...", "add_folder": "Añadir carpeta...", "remove": "Quitar", "clear": "Vaciar",
   "hint_dnd": "Arrastra aquí PDFs, EPUBs o carpetas. Los EPUB se convierten a MOBI.", "hint_nodnd": "(Arrastrar y soltar no disponible: falta tkinterdnd2)",
-  "book": " Libro (vacío = automático; solo con un archivo) ", "book_title": "Título:", "book_author": "Autor:",
+  "book": " Libro (vacío = automático; con varios archivos, solo al unirlos) ",
+  "merge_box": " Varios PDF ", "merge": "Unir todos los PDF en un solo libro (en el orden de la lista)",
+  "style": "Estilo:", "style_book": "Libro (cada PDF, un capítulo o sección)",
+  "style_journal": "Revista científica (cada PDF es un artículo: autores, resumen, referencias)",
+  "up": "Subir", "down": "Bajar", "book_title": "Título:", "book_author": "Autor:",
   "cover": " Portada ", "cover_page": "Usar la página", "cover_of": "del PDF", "cover_img": "Imagen:", "browse": "Examinar...", "cover_none": "Sin portada",
   "ocr": " OCR (para PDFs escaneados) ", "ocr_mode": "Modo:",
   "ocr_auto": "Automático (solo páginas sin texto)", "ocr_off": "Desactivado", "ocr_force": "Forzar en todas las páginas",
@@ -54,7 +58,11 @@ STR = {
   "title": "PDF to EPUB", "menu_lang": "Idioma / Language",
   "files": " PDF or EPUB files ", "add_pdf": "Add PDF...", "add_folder": "Add folder...", "remove": "Remove", "clear": "Clear",
   "hint_dnd": "Drag PDFs, EPUBs or folders here. EPUBs are converted to MOBI.", "hint_nodnd": "(Drag and drop unavailable: tkinterdnd2 is missing)",
-  "book": " Book (empty = automatic; single file only) ", "book_title": "Title:", "book_author": "Author:",
+  "book": " Book (empty = automatic; with several files, only when joining) ",
+  "merge_box": " Several PDFs ", "merge": "Join all PDFs into one book (in list order)",
+  "style": "Style:", "style_book": "Book (each PDF becomes a chapter or section)",
+  "style_journal": "Scientific journal (each PDF is an article: authors, abstract, references)",
+  "up": "Move up", "down": "Move down", "book_title": "Title:", "book_author": "Author:",
   "cover": " Cover ", "cover_page": "Use page", "cover_of": "of the PDF", "cover_img": "Image:", "browse": "Browse...", "cover_none": "No cover",
   "ocr": " OCR (for scanned PDFs) ", "ocr_mode": "Mode:",
   "ocr_auto": "Automatic (only pages without text)", "ocr_off": "Off", "ocr_force": "Force on all pages",
@@ -106,6 +114,8 @@ class App:
         self.var_split_mb = tk.StringVar(value="5")
         self.var_out = tk.StringVar(value="same")
         self.var_format = tk.StringVar(value="epub")
+        self.var_merge = tk.BooleanVar(value=False)
+        self.var_style = tk.StringVar(value="book")
         self.var_outdir = tk.StringVar()
         self.status = tk.StringVar()
         self.log_text = ""
@@ -149,7 +159,7 @@ class App:
         lf.pack(fill="x", **pad)
         inner = ttk.Frame(lf)
         inner.pack(fill="x", padx=6, pady=6)
-        self.lb = tk.Listbox(inner, height=5, selectmode="extended", activestyle="dotbox")
+        self.lb = tk.Listbox(inner, height=7, selectmode="extended", activestyle="dotbox")
         for f in self.files:
             self.lb.insert("end", f)
         sb = ttk.Scrollbar(inner, orient="vertical", command=self.lb.yview)
@@ -160,7 +170,8 @@ class App:
         btns = ttk.Frame(inner)
         btns.grid(row=0, column=2, sticky="n", padx=(6, 0))
         for text, cmd in ((T("add_pdf"), self.add_files), (T("add_folder"), self.add_folder),
-                          (T("remove"), self.remove_sel), (T("clear"), self.clear_files)):
+                          (T("remove"), self.remove_sel), (T("clear"), self.clear_files),
+                          (T("up"), lambda: self.move_sel(-1)), (T("down"), lambda: self.move_sel(1))):
             ttk.Button(btns, text=text, width=16, command=cmd).pack(pady=1)
         ttk.Label(lf, text=T("hint_dnd") if HAVE_DND else T("hint_nodnd"), foreground="#444").pack(
             anchor="w", padx=8, pady=(0, 4))
@@ -175,6 +186,18 @@ class App:
         ttk.Label(lf, text=T("book_author")).grid(row=1, column=0, sticky="w", padx=6, pady=2)
         self.e_author = ttk.Entry(lf, textvariable=self.var_author)
         self.e_author.grid(row=1, column=1, sticky="ew", padx=6, pady=(2, 6))
+
+        # ---- varios PDF
+        lf = ttk.LabelFrame(main, text=T("merge_box"))
+        lf.pack(fill="x", **pad)
+        self.cb_merge = ttk.Checkbutton(lf, text=T("merge"), variable=self.var_merge,
+                                        command=self.update_single_fields)
+        self.cb_merge.grid(row=0, column=0, columnspan=2, sticky="w", padx=6, pady=(2, 1))
+        ttk.Label(lf, text=T("style")).grid(row=1, column=0, sticky="nw", padx=(6, 2), pady=(1, 6))
+        f = ttk.Frame(lf)
+        f.grid(row=1, column=1, sticky="w", pady=(1, 6))
+        for val in ("book", "journal"):
+            ttk.Radiobutton(f, text=T("style_" + val), variable=self.var_style, value=val).pack(anchor="w")
 
         # ---- portada
         lf = ttk.LabelFrame(main, text=T("cover"))
@@ -312,10 +335,30 @@ class App:
             self.status.set(self.t("n_files", n=len(self.files)))
         self.update_single_fields()
 
+    def pdf_files(self):
+        return [f for f in self.files if f.lower().endswith(".pdf")]
+
+    def merging(self):
+        return self.var_merge.get() and len(self.pdf_files()) > 1
+
     def update_single_fields(self):
-        st = "normal" if len(self.files) <= 1 else "disabled"
+        st = "normal" if len(self.files) <= 1 or self.merging() else "disabled"
         self.e_title.configure(state=st)
         self.e_author.configure(state=st)
+        self.cb_merge.configure(state="normal" if len(self.pdf_files()) > 1 else "disabled")
+
+    def move_sel(self, delta):
+        sel = sorted(self.lb.curselection())
+        if not sel or (delta < 0 and sel[0] == 0) or (delta > 0 and sel[-1] == len(self.files) - 1):
+            return
+        for i in (sel if delta < 0 else sel[::-1]):
+            self.files[i], self.files[i + delta] = self.files[i + delta], self.files[i]
+        self.lb.delete(0, "end")
+        for f in self.files:
+            self.lb.insert("end", f)
+        for i in sel:
+            self.lb.selection_set(i + delta)
+        self.lb.see(sel[0] + delta)
 
     def add_files(self):
         fs = filedialog.askopenfilenames(title=self.t("pick_pdfs"),
@@ -364,7 +407,7 @@ class App:
             self.var_out.set("dir")
 
     # ------------------------------------------------------------ conversión
-    def build_args(self, pdf, single):
+    def build_args(self, pdf, single, inputs=None):
         ocr = OCR_KEYS[self.ocr_idx]
         cover_mode = self.var_cover.get()
         try:
@@ -379,6 +422,8 @@ class App:
         if self.var_out.get() == "dir" and self.var_outdir.get().strip():
             os.makedirs(self.var_outdir.get().strip(), exist_ok=True)
             out = os.path.join(self.var_outdir.get().strip(), os.path.splitext(os.path.basename(pdf))[0] + ".epub")
+            if inputs:      # libro unido: el nombre sale del título
+                out = None
         title = self.var_title.get().strip() or None
         author = self.var_author.get().strip() or None
         return argparse.Namespace(
@@ -393,7 +438,9 @@ class App:
             image_pages="auto" if self.var_imgpages.get() else "off",
             skip_pages=self.var_skip.get().strip(),
             keep_headers=self.var_keephead.get(), ignore_toc=self.var_ignoretoc.get(),
-            chunk_pages=25, split_mb=split_mb, format=self.var_format.get())
+            chunk_pages=25, split_mb=split_mb, format=self.var_format.get(),
+            inputs=inputs or [pdf], journal=bool(inputs) and self.var_style.get() == "journal",
+            out_dir=self.var_outdir.get().strip() if (inputs and self.var_out.get() == "dir") else None)
 
     def start(self):
         if self.running:
@@ -407,10 +454,17 @@ class App:
             if not ci or not os.path.isfile(ci):
                 messagebox.showwarning(T("title"), T("bad_cover"))
                 return
-        single = len(self.files) == 1
-        jobs = [self.build_args(f, single) for f in self.files]
+        if self.merging():
+            pdfs = self.pdf_files()
+            jobs = [self.build_args(pdfs[0], True, inputs=pdfs)]
+            jobs += [self.build_args(f, False) for f in self.files if f not in pdfs]
+        else:
+            single = len(self.files) == 1
+            jobs = [self.build_args(f, single) for f in self.files]
         existing = []
         for j in jobs:
+            if len(j.inputs) > 1:
+                continue        # el nombre del libro unido se decide al leer los PDF
             stem = os.path.splitext(j.output or j.input)[0]
             if j.input.lower().endswith(".epub"):
                 exts = [".mobi"]
